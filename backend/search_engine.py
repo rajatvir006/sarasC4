@@ -103,11 +103,49 @@ def get_gemini_embedding(text: str, api_key: Optional[str] = None) -> Optional[L
     return None
 
 
+def get_embedding(
+    text: str,
+    openai_key: Optional[str] = None,
+    gemini_key: Optional[str] = None
+) -> Optional[List[float]]:
+    """Compute vector embedding using OpenAI first, then Gemini, or None offline."""
+    emb = get_openai_embedding(text, api_key=openai_key)
+    if emb is not None:
+        return emb
+    return get_gemini_embedding(text, api_key=gemini_key)
+
+
+def cosine_sim_vectors(vec_a: List[float], vec_b: List[float]) -> float:
+    """Compute cosine similarity between two embedding vectors safely."""
+    if not vec_a or not vec_b or len(vec_a) != len(vec_b):
+        return 0.0
+    a = np.array(vec_a, dtype=np.float32)
+    b = np.array(vec_b, dtype=np.float32)
+    denom = float(np.linalg.norm(a) * np.linalg.norm(b))
+    if denom == 0.0:
+        return 0.0
+    return max(0.0, min(1.0, float(np.dot(a, b) / denom)))
+
+
 class SearchEngine:
     """Hybrid semantic & concept search engine for image collections."""
 
     def __init__(self):
         pass
+
+    def build_embedding_text(self, img: Dict[str, Any]) -> str:
+        """Build clean natural-language text for dense vector embedding generation."""
+        parts = [
+            f"Title: {img.get('title', '')}",
+            f"Caption: {img.get('caption', '')}",
+        ]
+        if img.get("tags"):
+            parts.append(f"Tags: {', '.join(img['tags'])}")
+        if img.get("objects"):
+            parts.append(f"Objects: {', '.join(img['objects'])}")
+        if img.get("dominant_colors"):
+            parts.append(f"Colors: {', '.join(img['dominant_colors'])}")
+        return ". ".join(p for p in parts if p)
 
     def _prepare_document_text(self, img: Dict[str, Any]) -> str:
         """Create a rich searchable text representation of an image record, including stems."""
@@ -134,7 +172,8 @@ class SearchEngine:
         query: str,
         images: List[Dict[str, Any]],
         top_k: int = 24,
-        openai_key: Optional[str] = None
+        openai_key: Optional[str] = None,
+        gemini_key: Optional[str] = None
     ) -> List[Tuple[Dict[str, Any], float, List[str]]]:
         """Perform natural language search over image library.
         
@@ -191,6 +230,12 @@ class SearchEngine:
         except Exception as e:
             print(f"TF-IDF vectorizer error: {e}")
             cos_scores = np.zeros(len(images))
+
+        # 2b. Dense embedding vector similarity (if query key & stored image embeddings exist)
+        query_embedding = None
+        has_stored_embeddings = any(isinstance(img.get("embedding"), list) and len(img.get("embedding")) > 0 for img in images)
+        if has_stored_embeddings and (openai_key or gemini_key or os.getenv("OPENAI_API_KEY") or os.getenv("GEMINI_API_KEY")):
+            query_embedding = get_embedding(stripped_query or clean_query, openai_key=openai_key, gemini_key=gemini_key)
 
         # 3. Hybrid Semantic Concept Match & Tag Boosting
         STOP_WORDS = {
@@ -259,8 +304,19 @@ class SearchEngine:
                     bonus += 0.15
                     matched_keywords.append(f"Caption: '{term}'")
 
+            # Dense embedding cosine similarity (when available with matching dimensions)
+            emb_score = 0.0
+            stored_emb = img.get("embedding")
+            if query_embedding and isinstance(stored_emb, list) and len(stored_emb) == len(query_embedding):
+                emb_score = cosine_sim_vectors(query_embedding, stored_emb)
+                if emb_score > 0.25:
+                    matched_keywords.insert(0, f"Semantic Vector: {int(emb_score*100)}%")
+
             # Final normalized composite score
-            composite_score = min(1.0, (tfidf_score * 0.6) + min(0.6, bonus))
+            if emb_score > 0.0:
+                composite_score = min(1.0, (emb_score * 0.55) + (tfidf_score * 0.25) + min(0.45, bonus))
+            else:
+                composite_score = min(1.0, (tfidf_score * 0.6) + min(0.6, bonus))
 
             # If user explicitly searched and image has positive match
             if composite_score > 0.05 or not clean_query:

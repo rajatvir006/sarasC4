@@ -23,7 +23,7 @@ from backend.config import (
 from backend.storage import StorageManager
 from backend.vision_captioner import analyze_image
 from backend.edit_engine import EditEngine, synthesize_prompt_with_llm
-from backend.search_engine import SearchEngine
+from backend.search_engine import SearchEngine, get_embedding
 from seed_sample_data import seed_library
 
 # ==============================================================================
@@ -194,8 +194,8 @@ with st.sidebar:
     st.markdown("---")
     st.markdown("""
     <div style="font-size:0.75rem; color:#64748b; line-height:1.4;">
-      <strong>Week 2 MVP Deliverable</strong><br>
-      • Natural Language Image Search<br>
+      <strong>MVP Deliverables (Weeks 2 & 3)</strong><br>
+      • Embedding + Hybrid NL Search<br>
       • Prompt-driven Generative Edits<br>
       • Complete Version History Tree<br>
       • AI Vision Auto-Captioning
@@ -337,6 +337,16 @@ if active_tab == NAV_OPTIONS[0]:
                             objects=caption_data.get("objects"),
                             dominant_colors=caption_data.get("dominant_colors")
                         )
+                        # Compute & store dense search embedding when a cloud API key is configured
+                        if st.session_state.openai_api_key or st.session_state.gemini_api_key:
+                            emb_text = search_engine.build_embedding_text(new_record)
+                            emb_vec = get_embedding(
+                                emb_text,
+                                openai_key=st.session_state.openai_api_key,
+                                gemini_key=st.session_state.gemini_api_key
+                            )
+                            if emb_vec:
+                                storage.update_image_metadata(new_record["id"], embedding=emb_vec)
                         st.session_state.selected_image_id = new_record["id"]
                         st.session_state.uploader_version += 1
                         st.session_state.upload_feedback = f"Added '{new_record['title']}' to your library!"
@@ -346,12 +356,32 @@ if active_tab == NAV_OPTIONS[0]:
 
     st.markdown("---")
 
+    # Optional embedding backfill button when a cloud key is active and images lack embeddings
+    missing_emb = [img for img in all_images if not img.get("embedding")]
+    if missing_emb and (st.session_state.openai_api_key or st.session_state.gemini_api_key):
+        if st.button(f"⚡ Index Search Embeddings ({len(missing_emb)} pending)", help="Generate dense vector embeddings for existing library images using OpenAI/Gemini"):
+            with st.spinner("Generating vector embeddings..."):
+                indexed = 0
+                for img in missing_emb:
+                    emb_text = search_engine.build_embedding_text(img)
+                    emb_vec = get_embedding(
+                        emb_text,
+                        openai_key=st.session_state.openai_api_key,
+                        gemini_key=st.session_state.gemini_api_key
+                    )
+                    if emb_vec:
+                        storage.update_image_metadata(img["id"], embedding=emb_vec)
+                        indexed += 1
+                st.success(f"Indexed embeddings for {indexed}/{len(missing_emb)} images.")
+                st.rerun()
+
     # Perform Search
     if search_query:
         search_results = search_engine.search(
             search_query,
             all_images,
-            openai_key=st.session_state.openai_api_key
+            openai_key=st.session_state.openai_api_key,
+            gemini_key=st.session_state.gemini_api_key
         )
         st.markdown(f"**Found {len(search_results)} match{'es' if len(search_results) != 1 else ''} for:** *'{search_query}'*")
     else:

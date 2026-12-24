@@ -120,6 +120,60 @@ def synthesize_prompt_with_llm(
     }
 
 
+def edit_image_with_openai(
+    image: Image.Image,
+    prompt: str,
+    api_key: Optional[str] = None
+) -> Image.Image:
+    """Perform true image-to-image editing via OpenAI /images/edits endpoint."""
+    key = api_key or os.getenv("OPENAI_API_KEY") or OPENAI_API_KEY
+    if not key:
+        raise ValueError(
+            "OpenAI API Key is required for image editing. "
+            "Please configure OPENAI_API_KEY in .env or the Streamlit sidebar."
+        )
+
+    # Convert source image to PNG bytes for /images/edits
+    buf = BytesIO()
+    src = ImageOps.exif_transpose(image).convert("RGBA")
+    src.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+    src.save(buf, format="PNG")
+    buf.seek(0)
+
+    edit_model = os.getenv("OPENAI_EDIT_MODEL", "gpt-image-1").strip()
+    headers = {
+        "Authorization": f"Bearer {key}"
+    }
+    files = {
+        "image": ("source.png", buf, "image/png")
+    }
+    data = {
+        "model": edit_model,
+        "prompt": prompt[:1000],
+        "n": "1",
+        "size": "1024x1024"
+    }
+
+    resp = requests.post(
+        "https://api.openai.com/v1/images/edits",
+        headers=headers,
+        files=files,
+        data=data,
+        timeout=90
+    )
+    if resp.status_code != 200:
+        raise RuntimeError(f"OpenAI /images/edits failed ({resp.status_code}): {resp.text[:200]}")
+
+    payload = resp.json()["data"][0]
+    if "b64_json" in payload:
+        return Image.open(BytesIO(base64.b64decode(payload["b64_json"])))
+    if "url" in payload:
+        img_resp = requests.get(payload["url"], timeout=30)
+        img_resp.raise_for_status()
+        return Image.open(BytesIO(img_resp.content))
+    raise RuntimeError("OpenAI /images/edits returned neither b64_json nor url.")
+
+
 def generate_with_openai_dalle(
     prompt: str,
     api_key: Optional[str] = None
@@ -185,10 +239,15 @@ class EditEngine:
 
         if engine_mode == "openai" and openai_key:
             try:
-                img = generate_with_openai_dalle(engineered_prompt, api_key=openai_key)
-                return img, engineered_prompt, "OpenAI DALL-E 3"
-            except Exception as e:
-                print(f"OpenAI preset generation failed: {e}. Falling back to local engine.")
+                img = edit_image_with_openai(image, engineered_prompt, api_key=openai_key)
+                return img, engineered_prompt, f"OpenAI Image Edit ({os.getenv('OPENAI_EDIT_MODEL', 'gpt-image-1')})"
+            except Exception as edit_err:
+                print(f"OpenAI /images/edits failed: {edit_err}. Trying DALL-E 3 generation fallback.")
+                try:
+                    img = generate_with_openai_dalle(engineered_prompt, api_key=openai_key)
+                    return img, engineered_prompt, "OpenAI DALL-E 3"
+                except Exception as e:
+                    print(f"OpenAI preset generation failed: {e}. Falling back to local engine.")
 
         # Local high fidelity engine
         local_result = apply_preset_filter(image, preset_key)
@@ -224,20 +283,32 @@ class EditEngine:
         )
         engineered_prompt = synth.get("engineered_prompt", instruction)
 
-        # Step 2: Execute edit
+        # Step 2: Execute edit (prefer true image-to-image /images/edits, then DALL-E 3, then local)
         if engine_mode == "openai" and openai_key:
             try:
-                gen_img = generate_with_openai_dalle(engineered_prompt, api_key=openai_key)
+                gen_img = edit_image_with_openai(image, engineered_prompt, api_key=openai_key)
                 return {
                     "edited_image": gen_img,
                     "engineered_prompt": engineered_prompt,
                     "negative_prompt": synth.get("negative_prompt", ""),
                     "edit_category": synth.get("edit_category", "Custom Edit"),
-                    "model_used": "OpenAI DALL-E 3",
+                    "model_used": f"OpenAI Image Edit ({os.getenv('OPENAI_EDIT_MODEL', 'gpt-image-1')})",
                     "summary": synth.get("summary_of_changes", instruction)
                 }
-            except Exception as e:
-                print(f"OpenAI DALL-E 3 failed: {e}. Falling back to local engine.")
+            except Exception as edit_err:
+                print(f"OpenAI /images/edits failed: {edit_err}. Trying DALL-E 3 generation fallback.")
+                try:
+                    gen_img = generate_with_openai_dalle(engineered_prompt, api_key=openai_key)
+                    return {
+                        "edited_image": gen_img,
+                        "engineered_prompt": engineered_prompt,
+                        "negative_prompt": synth.get("negative_prompt", ""),
+                        "edit_category": synth.get("edit_category", "Custom Edit"),
+                        "model_used": "OpenAI DALL-E 3",
+                        "summary": synth.get("summary_of_changes", instruction)
+                    }
+                except Exception as e:
+                    print(f"OpenAI DALL-E 3 failed: {e}. Falling back to local engine.")
 
         # Local engine
         local_img = apply_natural_language_edit_local(image, instruction)

@@ -6,7 +6,10 @@
 [![Google Gemini](https://img.shields.io/badge/AI-Google%20Gemini%20Flash-4285F4?logo=google&logoColor=white)](https://aistudio.google.com/)
 [![Windows Ready](https://img.shields.io/badge/OS-Windows%2010%2F11-0078D6?logo=windows&logoColor=white)](https://microsoft.com/windows)
 [![License](https://img.shields.io/badge/License-MIT-10B981.svg)](LICENSE)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Streamlit%20Cloud-FF4B4B?logo=streamlit&logoColor=white)](https://sarasc4-4eo4iddmdp3x8v3nqktxwy.streamlit.app/)
 
+> **Live App:** https://sarasc4-4eo4iddmdp3x8v3nqktxwy.streamlit.app/
+>
 > **Lumina AI Studio** is an AI-first visual editing and asset management platform designed to eliminate the steep learning curve of traditional editing software. Search image libraries in natural language, transform photos via conversational instructions or 1-click curated presets, and track complete non-destructive revision histories with instant rollbacks.
 
 ---
@@ -18,7 +21,7 @@
   - *"Show me the ones with a beach"*
   - *"Photos with a dog in a park"*
   - *"Cozy coffee workspace with warm lighting"*
-- **Hybrid Semantic & Vector Search**: Combines local TF-IDF vector similarity with semantic concept expansion, matching intent and synonyms rather than brittle keywords. Optional OpenAI embeddings (`text-embedding-3-small`) supported.
+- **Hybrid Semantic & Vector Search**: Uses stored dense vector embeddings (`text-embedding-3-small` / Gemini `text-embedding-004`) with cosine similarity when API keys are configured, and seamlessly falls back to local TF-IDF + semantic concept expansion when running offline.
 
 ### 2. 👁️ Multi-Modal Vision Auto-Captioning
 - Automatic visual analysis powered by **OpenAI GPT-4.1-mini / GPT-4o** or **Google Gemini Flash** (with instant local heuristic fallback):
