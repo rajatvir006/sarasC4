@@ -61,6 +61,10 @@ if "engine_mode" not in st.session_state:
     st.session_state.engine_mode = "openai" if DEFAULT_OPENAI_KEY else "local"
 if "last_engineered_prompt" not in st.session_state:
     st.session_state.last_engineered_prompt = None
+if "uploader_version" not in st.session_state:
+    st.session_state.uploader_version = 0
+if "upload_feedback" not in st.session_state:
+    st.session_state.upload_feedback = None
 
 storage: StorageManager = st.session_state.storage
 edit_engine: EditEngine = st.session_state.edit_engine
@@ -213,18 +217,31 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-nav_tabs = st.tabs([
+NAV_OPTIONS = [
     "🖼️ Image Library & Search",
     "🎨 Studio & Edit Mode",
     "📜 Version History & Lineage",
     "🧪 Prompt Engineering & Docs"
-])
+]
+if "active_nav" not in st.session_state:
+    st.session_state.active_nav = NAV_OPTIONS[0]
+if st.session_state.get("pending_nav"):
+    st.session_state.active_nav = st.session_state.pending_nav
+    st.session_state.pending_nav = None
+
+active_tab = st.radio(
+    "Navigation",
+    options=NAV_OPTIONS,
+    horizontal=True,
+    label_visibility="collapsed",
+    key="active_nav"
+)
 
 
 # ==============================================================================
 # TAB 1: Image Library & Natural Language Search
 # ==============================================================================
-with nav_tabs[0]:
+if active_tab == NAV_OPTIONS[0]:
     all_images = storage.get_all_images()
 
     # Search Bar & Quick Concept Chips
@@ -262,18 +279,33 @@ with nav_tabs[0]:
         if st.button("🎨 Edited Only", use_container_width=True):
             search_query = "edited"
 
-    # Upload New Image Accordion
-    with st.expander("📤 Upload New Image to Library", expanded=(len(all_images) == 0)):
+    # Upload success feedback persisted across rerun
+    if st.session_state.upload_feedback:
+        st.success(st.session_state.upload_feedback)
+        st.session_state.upload_feedback = None
+
+    # Upload New Image Accordion (label suffix forces collapse after upload)
+    uploader_ver = st.session_state.uploader_version
+    expander_label = "📤 Upload New Image to Library" + ("\u200b" * (uploader_ver % 8))
+    with st.expander(expander_label, expanded=(len(all_images) == 0)):
         upload_col1, upload_col2 = st.columns([3, 2])
         with upload_col1:
             uploaded_file = st.file_uploader(
                 "Choose an image (PNG, JPG, JPEG, WEBP)",
                 type=["png", "jpg", "jpeg", "webp"],
-                key="library_uploader"
+                key=f"library_uploader_{uploader_ver}"
             )
         with upload_col2:
-            custom_title = st.text_input("Custom Title (Optional)", placeholder="e.g. Sunset in Malibu")
-            auto_caption = st.checkbox("Auto-analyze image with AI Vision", value=True)
+            custom_title = st.text_input(
+                "Custom Title (Optional)",
+                placeholder="e.g. Sunset in Malibu",
+                key=f"custom_title_{uploader_ver}"
+            )
+            auto_caption = st.checkbox(
+                "Auto-analyze image with AI Vision",
+                value=True,
+                key=f"auto_caption_{uploader_ver}"
+            )
 
         if uploaded_file is not None:
             if st.button("🚀 Process & Add to Library", use_container_width=True):
@@ -305,8 +337,9 @@ with nav_tabs[0]:
                             objects=caption_data.get("objects"),
                             dominant_colors=caption_data.get("dominant_colors")
                         )
-                        st.success(f"Added '{new_record['title']}' to your library!")
                         st.session_state.selected_image_id = new_record["id"]
+                        st.session_state.uploader_version += 1
+                        st.session_state.upload_feedback = f"Added '{new_record['title']}' to your library!"
                         st.rerun()
                     except Exception as err:
                         st.error(f"Failed to process image: {err}")
@@ -383,7 +416,8 @@ with nav_tabs[0]:
                             with btn_c1:
                                 if st.button(f"🎨 Edit in Studio", key=f"edit_btn_{img_rec['id']}", use_container_width=True):
                                     st.session_state.selected_image_id = img_rec["id"]
-                                    st.success(f"Selected '{img_rec['title']}'! Switch to '🎨 Studio & Edit Mode' tab to start editing.")
+                                    st.session_state.pending_nav = NAV_OPTIONS[1]
+                                    st.rerun()
                             with btn_c2:
                                 if st.button("🗑️", key=f"del_btn_{img_rec['id']}", help="Delete image"):
                                     storage.delete_image(img_rec["id"])
@@ -395,7 +429,7 @@ with nav_tabs[0]:
 # ==============================================================================
 # TAB 2: Studio & Edit Mode
 # ==============================================================================
-with nav_tabs[1]:
+elif active_tab == NAV_OPTIONS[1]:
     all_images = storage.get_all_images()
     
     # If no image selected, provide selector
@@ -608,7 +642,7 @@ with nav_tabs[1]:
 # ==============================================================================
 # TAB 3: Version History & Lineage
 # ==============================================================================
-with nav_tabs[2]:
+elif active_tab == NAV_OPTIONS[2]:
     all_images = storage.get_all_images()
     if not all_images:
         st.info("No images in library yet.")
@@ -683,7 +717,7 @@ with nav_tabs[2]:
 # ==============================================================================
 # TAB 4: Prompt Engineering & API Architecture Documentation
 # ==============================================================================
-with nav_tabs[3]:
+elif active_tab == NAV_OPTIONS[3]:
     st.markdown("### 🧪 Prompt Engineering Studio & Architecture")
 
     st.markdown("""
